@@ -1,6 +1,7 @@
 import { StorageService } from '../services/StorageService.js';
 import { HlsStreamMerger } from '../stream/HlsStreamMerger.js';
 import { Exporter } from '../services/Exporter.js';
+import { coverFromAudioBlob } from '../services/CoverArt.js';
 import { icon } from '../ui/icons.js';
 import {
   escapeHtml,
@@ -10,6 +11,7 @@ import {
   hostOf,
   hashHue,
   dayLabel,
+  timeAgo,
   debounce
 } from '../ui/dom.js';
 import { Toast } from '../ui/Toast.js';
@@ -40,7 +42,12 @@ function artHtml(t, cls) {
   const a = `hsl(${hue} 72% 56%)`;
   const b = `hsl(${(hue + 46) % 360} 68% 42%)`;
   const glyph = typeOf(t) === 'stream' ? '≋' : '♪';
-  return `<div class="${cls}" style="--a:${a};--b:${b}"><span>${glyph}</span></div>`;
+  const src = t.artData || t.artUrl || '';
+  const img = src
+    ? `<img class="art-img" src="${escapeHtml(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+    : '';
+  const hasArt = src ? ' has-art' : '';
+  return `<div class="${cls}${hasArt}" style="--a:${a};--b:${b}">${img}<span>${glyph}</span></div>`;
 }
 
 function safeName(name) {
@@ -74,13 +81,24 @@ function saveBlob(blob, name, ext) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-function toEngine(action, payload = {}) {
-  return new Promise((resolve) => {
-    chrome.runtime.sendMessage({ target: 'offscreen', action, ...payload }, (res) => {
+async function toEngine(action, payload = {}, retry = true) {
+  const res = await new Promise((resolve) => {
+    chrome.runtime.sendMessage({ target: 'offscreen', action, ...payload }, (r) => {
       void chrome.runtime.lastError;
-      resolve(res || null);
+      resolve(r === undefined ? null : r);
     });
   });
+  if (res !== null || !retry) return res;
+
+  // Chrome мог выгрузить offscreen-документ (нет звука ~30 с) — поднимаем заново
+  await new Promise((resolve) => {
+    chrome.runtime.sendMessage({ type: 'ENSURE_OFFSCREEN' }, () => {
+      void chrome.runtime.lastError;
+      resolve();
+    });
+  });
+  await new Promise((r) => setTimeout(r, 300));
+  return toEngine(action, payload, false);
 }
 
 /** Маленькое контекстное меню, привязанное к точке или к кнопке. */
@@ -152,10 +170,20 @@ class Menu {
   }
 }
 
+function playsWord(n) {
+  const tail = n % 100;
+  if (tail >= 11 && tail <= 14) return 'раз';
+  const d = n % 10;
+  if (d === 1) return 'раз';
+  if (d >= 2 && d <= 4) return 'раза';
+  return 'раз';
+}
+
 class PopupController {
   constructor() {
     this.tracks = [];
     this.playlists = [];
+    this.history = [];
     this.view = 'library';
     this.filter = 'all';
     this.query = '';
@@ -188,6 +216,31 @@ class PopupController {
 
     $$('[data-icon]').forEach((el) => {
       el.innerHTML = icon(el.dataset.icon);
+    });
+
+    // битая ссылка на обложку — просто убираем картинку, остаётся градиент
+    document.addEventListener(
+      'error',
+      (e) => {
+        const el = e.target;
+        if (el && el.tagName === 'IMG' && el.classList.contains('art-img')) {
+          el.closest('.art, .track-art')?.classList.remove('has-art');
+          el.remove();
+        }
+      },
+      true
+    );
+
+    // обложка подъехала из фонового захвата — обновляем список
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local') return;
+      if (changes.captured_tracks) this.load().then(() => this.render());
+      // новая запись истории пришла из фона — обновляем счётчик и список
+      if (changes.listen_history)
+        this.load().then(() => {
+          this.renderTabs();
+          this.renderList();
+        });
     });
 
     this.themeMode = (await this.pref('ff_theme')) || 'dark';
@@ -246,6 +299,25 @@ class PopupController {
   async load() {
     this.tracks = await storage.getAllTracks();
     this.playlists = await storage.getPlaylists();
+    this.history = await storage.getHistory();
+  }
+
+  // Записи истории приводим к виду трека, чтобы рисовать тем же rowHtml()
+  historyItems() {
+    return this.history.map((h) => ({
+      id: h.trackId,
+      title: h.title,
+      url: h.url,
+      pageUrl: h.pageUrl,
+      type: h.type,
+      duration: h.duration,
+      artData: h.artData,
+      artUrl: h.artUrl,
+      createdAt: h.playedAt,
+      playedAt: h.playedAt,
+      plays: h.plays || 1,
+      isHistory: true
+    }));
   }
 
   get playlist() {
@@ -254,6 +326,7 @@ class PopupController {
 
   sourceList() {
     if (this.view === 'playlists') return this.playlist ? this.playlist.tracks : [];
+    if (this.view === 'history') return this.historyItems();
     return this.tracks;
   }
 
@@ -295,13 +368,21 @@ class PopupController {
   renderTabs() {
     const cap = $('#cap-count');
     const pl = $('#pl-count');
+    const his = $('#hist-count');
     if (cap) cap.textContent = String(this.tracks.length);
     if (pl) pl.textContent = String(this.playlists.length);
 
+    if (his) his.textContent = String(this.history.length);
+
     $('#tab-captured').classList.toggle('active', this.view === 'library');
     $('#tab-playlists').classList.toggle('active', this.view === 'playlists');
+    $('#tab-history').classList.toggle('active', this.view === 'history');
     $('#tab-captured').setAttribute('aria-selected', String(this.view === 'library'));
     $('#tab-playlists').setAttribute('aria-selected', String(this.view === 'playlists'));
+    $('#tab-history').setAttribute('aria-selected', String(this.view === 'history'));
+
+    const clear = $('#btn-clear-hist');
+    if (clear) clear.hidden = this.view !== 'history' || !this.history.length;
 
     const sub = $('#brand-sub');
     if (sub) {
@@ -324,7 +405,7 @@ class PopupController {
     $('#c-stream').textContent = String(stream);
     $('#c-direct').textContent = String(direct);
     const chips = $('#chips');
-    if (chips) chips.hidden = this.view === 'playlists';
+    if (chips) chips.hidden = this.view !== 'library';
     $$('.chip[data-filter]').forEach((chip) => {
       chip.classList.toggle('active', chip.dataset.filter === this.filter);
     });
@@ -396,7 +477,7 @@ class PopupController {
 
     return (
       `<div class="track${active ? ' active' : ''}${playing ? '' : ' paused'}${selected ? ' selected' : ''}"` +
-      ` data-id="${escapeHtml(t.id)}" draggable="true">` +
+      ` data-id="${escapeHtml(t.id)}" draggable="${t.isHistory ? 'false' : 'true'}">` +
         `<div class="check">${icon('check')}</div>` +
         artHtml(t, 'track-art').replace('</div>', `<div class="play-ov">${icon('play')}</div></div>`) +
         `<div class="track-main">` +
@@ -406,6 +487,10 @@ class PopupController {
             `<span class="type${isStream ? '' : ' file'}">${isStream ? 'поток' : 'файл'}</span>` +
             (host ? `<span class="sep">·</span><span>${escapeHtml(host)}</span>` : '') +
             (dur ? `<span class="sep">·</span><span>${dur}</span>` : '') +
+            (t.isHistory ? `<span class="sep">·</span><span class="hist-time">${timeAgo(t.playedAt)}</span>` : '') +
+            (t.isHistory && t.plays > 1
+              ? `<span class="sep">·</span><span>${t.plays} ${playsWord(t.plays)}</span>`
+              : '') +
             (t.isOfflineSaved ? '<span class="badge-offline">офлайн</span>' : '') +
           `</div>` +
         `</div>` +
@@ -419,6 +504,27 @@ class PopupController {
   }
 
   emptyHtml() {
+    if (this.view === 'history') {
+      if (this.query) {
+        return (
+          `<div class="empty">` +
+            `<div class="empty-art">${icon('search')}</div>` +
+            `<div class="empty-title">Ничего не найдено</div>` +
+            `<div class="empty-text">В истории нет трека по запросу «${escapeHtml(this.query)}».</div>` +
+            `<div class="empty-hint">Нажмите Esc, чтобы сбросить</div>` +
+          `</div>`
+        );
+      }
+      return (
+        `<div class="empty">` +
+          `<div class="empty-art">${icon('clock')}</div>` +
+          `<div class="empty-title">История пуста</div>` +
+          `<div class="empty-text">Здесь появятся треки, которые вы слушали, — с пометкой, когда это было.</div>` +
+          `<div class="empty-hint">Включите любой трек — запись появится сама</div>` +
+        `</div>`
+      );
+    }
+
     if (this.view === 'playlists') {
       const p = this.playlist;
       const empty = !p || p.tracks.length === 0;
@@ -468,7 +574,7 @@ class PopupController {
       return;
     }
 
-    const grouped = this.view === 'library' && this.sort === 'recent' && !this.query;
+    const grouped = (this.view === 'library' || this.view === 'history') && this.sort === 'recent' && !this.query;
     let html = '';
     let label = '';
     items.forEach((t) => {
@@ -595,10 +701,17 @@ class PopupController {
   /* ─── плеер ─────────────────────────────────────────── */
   bindEngine() {
     chrome.runtime.onMessage.addListener((msg) => {
-      if (msg && msg.type === 'PLAYER_STATE_UPDATED') {
+      if (!msg) return;
+      if (msg.type === 'PLAYER_STATE_UPDATED') {
         this.applyState(msg.state);
+      } else if (msg.type === 'SPECTRUM') {
+        if (this.viz) this.viz.setSpectrum(msg.data, msg.silent, msg.top);
       }
     });
+
+    // живой спектр из offscreen-документа (анализатор звука)
+    toEngine('SUBSCRIBE_SPECTRUM');
+    window.addEventListener('unload', () => toEngine('UNSUBSCRIBE_SPECTRUM'));
   }
 
   async sync() {
@@ -755,6 +868,7 @@ class PopupController {
       }
 
       if (!blob || !blob.size) throw new Error('Пустой файл — нечего сохранять');
+      this.captureCover(t, blob);
       saveBlob(blob, cleanTitle(t.title), ext);
       this.toast.show(`Скачано: ${cleanTitle(t.title)} · ${fmtBytes(blob.size)}`, { iconName: 'download' });
       return true;
@@ -763,6 +877,20 @@ class PopupController {
       return false;
     } finally {
       if (!ctx.silent) this.hideDock();
+    }
+  }
+
+  /** Встроенная обложка из ID3 — сохраняем в библиотеку, чтобы видеть её всегда. */
+  async captureCover(t, blob) {
+    if (!t || t.artData) return;
+    const dataUrl = await coverFromAudioBlob(blob);
+    if (!dataUrl) return;
+    try {
+      await storage.updateTrack(t.id, { artData: dataUrl });
+      t.artData = dataUrl;
+      this.render();
+    } catch {
+      /* не критично: останется градиент */
     }
   }
 
@@ -988,6 +1116,53 @@ class PopupController {
   }
 
   /* ─── статистика ────────────────────────────────────── */
+  async showShortcuts() {
+    let global = [];
+    try {
+      const order = ['toggle-play', 'next-track', 'prev-track', 'open-popup'];
+      global = (await chrome.commands.getAll())
+        .filter((c) => c.shortcut)
+        .sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))
+        .map((c) => ({
+          label: (c.description || c.name)
+            .replace('Следующий трек', 'Следующий')
+            .replace('Предыдущий трек', 'Предыдущий')
+            .replace('Открыть окно FourFour', 'Открыть FourFour'),
+          keys: c.shortcut
+            .replace(/Right Arrow/g, '→')
+            .replace(/Left Arrow/g, '←')
+            .replace(/Up Arrow/g, '↑')
+            .replace(/Down Arrow/g, '↓')
+            .replace(/\+/g, ' + ')
+        }));
+    } catch {
+      global = [];
+    }
+
+    const local = [
+      { label: 'Играть / пауза', keys: 'Space' },
+      { label: 'Поиск по библиотеке', keys: '/' },
+      { label: 'Сменить тему', keys: 'T' },
+      { label: 'Лайк текущему треку', keys: 'L' },
+      { label: 'Эта справка', keys: '?' }
+    ];
+
+    const row = (k) =>
+      `<div class="kbd-row"><span class="kbd-desc">${escapeHtml(k.label)}</span>` +
+      `<span class="kbd-key">${escapeHtml(k.keys)}</span></div>`;
+
+    const body =
+      `<div class="kbd-title">Внутри окна плеера</div>` +
+      `<div class="kbd-list">${local.map(row).join('')}</div>` +
+      (global.length
+        ? `<div class="kbd-title">В любом окне Chrome</div>` +
+          `<div class="kbd-list">${global.map(row).join('')}</div>` +
+          `<div class="kbd-hint">Переназначить можно в chrome://extensions/shortcuts</div>`
+        : '');
+
+    await this.modal.info({ title: 'Горячие клавиши', subtitle: 'Управление без мыши', body, iconName: 'keyboard' });
+  }
+
   async showStats() {
     const stream = this.tracks.filter((t) => typeOf(t) === 'stream').length;
     const offline = this.playlists.reduce((n, p) => n + p.tracks.filter((t) => t.isOfflineSaved).length, 0);
@@ -1052,6 +1227,8 @@ class PopupController {
   bind() {
     $('#tab-captured').addEventListener('click', () => this.switchView('library'));
     $('#tab-playlists').addEventListener('click', () => this.switchView('playlists'));
+    $('#tab-history').addEventListener('click', () => this.switchView('history'));
+    $('#btn-clear-hist').addEventListener('click', () => this.clearHistory());
 
     $('#search').addEventListener(
       'input',
@@ -1096,6 +1273,7 @@ class PopupController {
 
     $('#btn-theme').addEventListener('click', () => this.cycleTheme());
     $('#btn-stats').addEventListener('click', () => this.showStats());
+    $('#btn-keys')?.addEventListener('click', () => this.showShortcuts());
     $('#btn-import').addEventListener('click', () => $('#file-input').click());
     $('#file-input').addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0];
@@ -1215,6 +1393,9 @@ class PopupController {
       $('#search').focus();
     } else if (e.key === 't' || e.key === 'T') {
       this.cycleTheme();
+    } else if (e.key === '?') {
+      e.preventDefault();
+      this.showShortcuts();
     } else if (e.key === 'l' || e.key === 'L') {
       this.toggleLike();
     } else if (e.key === 'ArrowRight' && e.altKey) {
@@ -1317,6 +1498,21 @@ class PopupController {
     }
     await this.load();
     this.render();
+  }
+
+  async clearHistory() {
+    const ok = await this.modal.confirm({
+      title: 'Очистить историю?',
+      text: 'Записи о прослушиваниях будут удалены. Треки и плейлисты останутся на месте.',
+      confirmText: 'Очистить',
+      danger: true,
+      iconName: 'trash'
+    });
+    if (!ok) return;
+    await storage.clearHistory();
+    this.history = [];
+    this.render();
+    this.toast.show('История очищена', { iconName: 'trash' });
   }
 
   sleepMenu(anchor) {

@@ -23,6 +23,17 @@ class BackgroundAudioEngine {
     this.speed = 1;
     this.sleepTimer = null;
     this.sleepUntil = 0;
+
+    // Аудио-граф: реальный спектр для эквалайзера
+    this.ctx = null;
+    this.analyser = null;
+    this.mediaSrc = null;
+    this.freq = null;
+    this.analyserTried = false;
+    this.corsOk = false;
+    this.spectrumTimer = null;
+    this.spectrumClients = 0;
+    this.noCorsHosts = new Set();
   }
 
   init() {
@@ -94,11 +105,23 @@ class BackgroundAudioEngine {
         case 'GET_STATE':
           sendResponse(this.getState());
           break;
+        case 'SUBSCRIBE_SPECTRUM':
+          this.spectrumClients += 1;
+          this._ensureAnalyser();
+          this._startSpectrum();
+          sendResponse({ ok: Boolean(this.analyser) });
+          break;
+        case 'UNSUBSCRIBE_SPECTRUM':
+          this.spectrumClients = Math.max(0, this.spectrumClients - 1);
+          if (this.spectrumClients === 0) this._stopSpectrum();
+          sendResponse({ ok: true });
+          break;
       }
     });
 
     this.audio.addEventListener('playing', () => {
       this.isPlaying = true;
+      if (this.corsOk) this._ensureAnalyser();
       this._broadcastState();
     });
 
@@ -209,6 +232,96 @@ class BackgroundAudioEngine {
     this._broadcastState();
   }
 
+
+  /* ─── Аудио-граф: настоящий спектр ───────────────────────── */
+
+  _ensureAnalyser() {
+    if (this.analyser) return true;
+    if (this.analyserTried) return false;
+    this.analyserTried = true;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      this.ctx = new AC();
+      this.mediaSrc = this.ctx.createMediaElementSource(this.audio);
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 512;
+      this.analyser.smoothingTimeConstant = 0.72;
+      this.freq = new Uint8Array(this.analyser.frequencyBinCount);
+      this.mediaSrc.connect(this.analyser);
+      this.analyser.connect(this.ctx.destination);
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      return true;
+    } catch {
+      this.analyser = null;
+      return false;
+    }
+  }
+
+  _startSpectrum() {
+    if (this.spectrumTimer) return;
+    this.spectrumTimer = setInterval(() => this._emitSpectrum(), 45);
+  }
+
+  _stopSpectrum() {
+    if (!this.spectrumTimer) return;
+    clearInterval(this.spectrumTimer);
+    this.spectrumTimer = null;
+  }
+
+  _emitSpectrum() {
+    if (!this.analyser) return;
+    this.analyser.getByteFrequencyData(this.freq);
+    let sum = 0;
+    for (let i = 0; i < this.freq.length; i++) sum += this.freq[i];
+    // верхняя граница полезного диапазона ~10 кГц
+    const nyquist = this.ctx ? this.ctx.sampleRate / 2 : 22050;
+    const top = Math.max(16, Math.round((10000 / nyquist) * this.freq.length));
+    chrome.runtime
+      .sendMessage({ type: 'SPECTRUM', data: Array.from(this.freq), top, silent: sum < 30 })
+      .catch(() => {});
+  }
+
+  /**
+   * Загружает прямой файл. Сначала пытаемся с CORS — тогда работает анализатор
+   * спектра. Если сервер CORS не отдаёт, грузим без него: звук важнее графики.
+   */
+  async _loadDirect(url) {
+    let host = '';
+    try {
+      host = new URL(url).host;
+    } catch {
+      host = '';
+    }
+
+    const start = async (withCors) => {
+      if (withCors) this.audio.crossOrigin = 'anonymous';
+      else this.audio.removeAttribute('crossorigin');
+      this.audio.src = url;
+      this.audio.playbackRate = this.speed;
+      await this.audio.play();
+    };
+
+    if (host && this.noCorsHosts.has(host)) {
+      this.corsOk = false;
+      await start(false);
+      return;
+    }
+
+    try {
+      await start(true);
+      this.corsOk = true;
+    } catch {
+      if (host) this.noCorsHosts.add(host);
+      this.corsOk = false;
+      this.audio.pause();
+      this.audio.removeAttribute('crossorigin');
+      this.audio.removeAttribute('src');
+      this.audio.load();
+      await start(false);
+    }
+  }
+
   _cleanup() {
     if (this.hls) {
       this.hls.destroy();
@@ -235,6 +348,7 @@ class BackgroundAudioEngine {
       const offlineBlob = await this.audioCache.getAudioBlob(this.currentTrack.id).catch(() => null);
 
       if (offlineBlob) {
+        this.corsOk = true;
         this.currentObjectUrl = URL.createObjectURL(offlineBlob);
         this.audio.src = this.currentObjectUrl;
         this.audio.playbackRate = this.speed;
@@ -244,6 +358,7 @@ class BackgroundAudioEngine {
 
       // 2. Иначе — прямой поток
       if (this.currentTrack.type === 'stream' && Hls.isSupported()) {
+        this.corsOk = true;
         this.hls = new Hls();
         this.hls.loadSource(this.currentTrack.url);
         this.hls.attachMedia(this.audio);
@@ -252,9 +367,7 @@ class BackgroundAudioEngine {
           this.audio.play().catch(() => {});
         });
       } else {
-        this.audio.src = this.currentTrack.url;
-        this.audio.playbackRate = this.speed;
-        await this.audio.play();
+        await this._loadDirect(this.currentTrack.url);
       }
     } catch (err) {
       this.isPlaying = false;

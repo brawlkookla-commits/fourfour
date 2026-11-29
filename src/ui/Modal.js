@@ -50,6 +50,19 @@ export class Modal {
     }
   }
 
+  info({ title, subtitle, body, iconName = 'sparkles', okText = 'Понятно' }) {
+    const { overlay, finish } = this._shell({
+      title,
+      subtitle,
+      iconName,
+      body,
+      actions: `<button class="btn btn-primary btn-block" data-ok>${escapeHtml(okText)}</button>`
+    });
+    return new Promise((resolve) => {
+      overlay.querySelector('[data-ok]').addEventListener('click', () => resolve(finish(true)));
+    });
+  }
+
   prompt({ title, subtitle, label, value = '', placeholder = '', confirmText = 'Сохранить', iconName = 'pencil' }) {
     return new Promise((resolve) => {
       const { overlay, finish } = this._shell({

@@ -24,6 +24,9 @@
         <button class="icon-btn" id="btn-export" title="Экспорт M3U / JSON" aria-label="Экспорт">
           <span data-icon="download"></span>
         </button>
+        <button class="icon-btn" id="btn-keys" title="Горячие клавиши (?)" aria-label="Горячие клавиши">
+          <span data-icon="keyboard"></span>
+        </button>
         <button class="icon-btn" id="btn-theme" title="Тема: тёмная / светлая / системная (T)" aria-label="Тема">
           <span data-icon="moon"></span>
         </button>
@@ -96,7 +99,13 @@
       <button class="tab" id="tab-playlists" role="tab" aria-selected="false">
         Плейлисты <span class="tab-count" id="pl-count">0</span>
       </button>
+      <button class="tab" id="tab-history" role="tab" aria-selected="false">
+        История <span class="tab-count" id="hist-count">0</span>
+      </button>
       <div class="tabs-gap"></div>
+      <button class="icon-btn" id="btn-clear-hist" hidden title="Очистить историю" aria-label="Очистить историю">
+        <span data-icon="trash"></span>
+      </button>
       <button class="icon-btn" id="btn-select" title="Выбрать несколько" aria-label="Выбрать несколько">
         <span data-icon="select"></span>
       </button>

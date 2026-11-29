@@ -1,0 +1,21 @@
+import puppeteer from 'puppeteer-core';
+import { readFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const b=await puppeteer.connect({browserURL:'http://127.0.0.1:9222',defaultViewport:null});
+const pids=execSync("pgrep -f 'chrome-linux64/chrome'").toString().trim().split('\n');
+let display=':99',xauth='';
+for(const pid of pids){try{const env=readFileSync(`/proc/${pid}/environ`,'utf8').split('\0');
+const d=env.find(e=>e.startsWith('DISPLAY=')),x=env.find(e=>e.startsWith('XAUTHORITY='));
+if(d&&x){display=d.slice(8);xauth=x.slice(11);break;}}catch{}}
+const X=`DISPLAY=${display} XAUTHORITY=${xauth}`;
+const count=async()=>{const t=await b.targets();return t.length;};
+const before=await count();
+const win=execSync(`${X} xdotool search --onlyvisible --name "Chrome" | tail -1`).toString().trim();
+execSync(`${X} xdotool windowfocus ${win}`);
+execSync(`${X} xdotool mousemove 640 400`);
+execSync(`${X} xdotool key --clearmodifiers alt+shift+f`);
+await sleep(1800);
+const t=await b.targets();
+console.log(JSON.stringify({before, after:t.length, types:t.map(x=>x.type()+':'+x.url().slice(0,50)).slice(0,8)},null,1));
+await b.disconnect();

@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
   "name": "FourFour",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Плеер и библиотека: перехват аудио и HLS, плейлисты, офлайн, экспорт",
   "permissions": [
     "storage",
     "webRequest",
     "tabs",
-    "offscreen"
+    "offscreen",
+    "scripting"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -30,5 +31,29 @@
   "action": {
     "default_popup": "src/popup/popup.html",
     "default_title": "FourFour — открыть плеер"
+  },
+  "commands": {
+    "toggle-play": {
+      "suggested_key": { "default": "Alt+Shift+Space" },
+      "description": "Играть / пауза"
+    },
+    "next-track": {
+      "suggested_key": { "default": "Alt+Shift+Right" },
+      "description": "Следующий трек"
+    },
+    "prev-track": {
+      "suggested_key": { "default": "Alt+Shift+Left" },
+      "description": "Предыдущий трек"
+    },
+    "open-popup": {
+      "suggested_key": { "default": "Alt+Shift+F" },
+      "description": "Открыть окно FourFour"
+    },
+    "volume-up": {
+      "description": "Громче (+10%)"
+    },
+    "volume-down": {
+      "description": "Тише (−10%)"
+    }
   }
 }

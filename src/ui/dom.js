@@ -58,6 +58,21 @@ export function dayLabel(ts) {
   return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
 }
 
+// «5 мин назад», «2 ч назад», «вчера» — для истории прослушивания
+export function timeAgo(ts) {
+  if (!ts) return '';
+  const sec = Math.round((Date.now() - ts) / 1000);
+  if (sec < 60) return 'только что';
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min} мин назад`;
+  const hrs = Math.round(min / 60);
+  if (hrs < 24) return `${hrs} ч назад`;
+  const days = Math.round(hrs / 24);
+  if (days === 1) return 'вчера';
+  if (days < 7) return `${days} дн назад`;
+  return new Date(ts).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+}
+
 export function trackArt(track, cls = 'art') {
   const hue = hashHue(track.title || track.url || '44');
   const a = `hsl(${hue} 72% 56%)`;

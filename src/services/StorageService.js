@@ -6,6 +6,7 @@ export class StorageService {
   constructor() {
     this.tracksKey = 'captured_tracks';
     this.playlistsKey = 'user_playlists';
+    this.historyKey = 'listen_history';
     this.audioCache = new OfflineAudioCache();
   }
 
@@ -169,6 +170,47 @@ export class StorageService {
 
     await this.savePlaylists(playlists);
     return true;
+  }
+
+  /* ─── история прослушивания ─────────────────────────────── */
+
+  async getHistory() {
+    const data = await chrome.storage.local.get([this.historyKey]);
+    return Array.isArray(data[this.historyKey]) ? data[this.historyKey] : [];
+  }
+
+  // Записывает факт прослушивания. Возвращает запись или null.
+  async recordPlay(track) {
+    if (!track || !track.id) return null;
+    const history = await this.getHistory();
+    const now = Date.now();
+    const last = history[0];
+
+    // Пауза/продолжить одного и того же трека не должна плодить записи
+    if (last && last.trackId === track.id && now - last.playedAt < 20000) return last;
+
+    const same = history.find((h) => h.trackId === track.id);
+    const entry = {
+      trackId: track.id,
+      title: track.title || '',
+      url: track.url || '',
+      pageUrl: track.pageUrl || '',
+      type: track.type || 'direct',
+      duration: track.duration || 0,
+      artData: track.artData || '',
+      artUrl: track.artUrl || '',
+      plays: (same ? same.plays || 1 : 0) + 1,
+      playedAt: now
+    };
+
+    history.unshift(entry);
+    await chrome.storage.local.set({ [this.historyKey]: history.slice(0, 300) });
+    await this.updateTrack(track.id, { plays: entry.plays, lastPlayedAt: now });
+    return entry;
+  }
+
+  async clearHistory() {
+    await chrome.storage.local.set({ [this.historyKey]: [] });
   }
 
   async removeTrackFromPlaylist(playlistId, trackId) {

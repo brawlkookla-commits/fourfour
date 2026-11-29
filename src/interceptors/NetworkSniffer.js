@@ -87,6 +87,48 @@ export class NetworkSniffer extends BaseInterceptor {
     const saved = await this.storage.addTrack(track);
     if (saved) {
       this._updateBadge();
+      this._grabArtwork(track, details.tabId);
+    }
+  }
+
+  /** Тянет обложку страницы (og:image) в фоне — не тормозит захват. */
+  async _grabArtwork(track, tabId) {
+    if (!track || !track.id || tabId == null || tabId < 0) return;
+    if (!chrome.scripting || !chrome.scripting.executeScript) return;
+
+    try {
+      const [res] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          const meta = (sel) => document.querySelector(sel)?.getAttribute('content') || '';
+          let src =
+            meta('meta[property="og:image"]') ||
+            meta('meta[name="twitter:image"]') ||
+            meta('meta[itemprop="image"]') ||
+            document.querySelector('link[rel="image_src"]')?.href ||
+            '';
+
+          if (!src) {
+            const big = [...document.images].filter((i) => i.naturalWidth >= 180);
+            big.sort((a, b) => b.naturalWidth * b.naturalHeight - a.naturalWidth * a.naturalHeight);
+            src = big[0]?.currentSrc || big[0]?.src || '';
+          }
+
+          if (!src) return '';
+          try {
+            return new URL(src, location.href).href;
+          } catch {
+            return '';
+          }
+        }
+      });
+
+      const artUrl = res?.result;
+      if (artUrl && /^https?:/i.test(artUrl)) {
+        await this.storage.updateTrack(track.id, { artUrl });
+      }
+    } catch {
+      /* нет доступа к странице (chrome://, магазин) — просто без обложки */
     }
   }
 
