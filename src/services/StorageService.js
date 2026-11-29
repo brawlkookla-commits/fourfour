@@ -16,9 +16,9 @@ export class StorageService {
 
   async addTrack(track) {
     const tracks = await this.getAllTracks();
-    const newCleanUrl = track.url.split('?');
+    const newCleanUrl = track.url.split('?')[0];
 
-    const isDuplicate = tracks.some((item) => item.url.split('?') === newCleanUrl);
+    const isDuplicate = tracks.some((item) => item.url.split('?')[0] === newCleanUrl);
 
     if (!isDuplicate) {
       tracks.unshift(track);
@@ -48,7 +48,8 @@ export class StorageService {
     const tracks = await this.getAllTracks();
     if (tracks.length === 0) return;
 
-    const latest = tracks;
+    const latest = tracks[0];
+    if (!latest || !latest.title) return;
     const isRecent = Date.now() - latest.createdAt < 2500;
     const isTechnicalName =
       latest.title.startsWith('aHR0') ||
@@ -62,8 +63,30 @@ export class StorageService {
     }
   }
 
+  async updateTrack(trackId, patch = {}) {
+    const tracks = await this.getAllTracks();
+    const target = tracks.find((item) => item.id === trackId);
+    if (target) {
+      Object.assign(target, patch);
+      await chrome.storage.local.set({ [this.tracksKey]: tracks });
+    }
+    return target || null;
+  }
+
   async clearTracks() {
     await chrome.storage.local.set({ [this.tracksKey]: [] });
+  }
+
+  async setTracks(tracks) {
+    await chrome.storage.local.set({ [this.tracksKey]: tracks });
+  }
+
+  async getOfflineAudio(trackId) {
+    try {
+      return await this.audioCache.getAudioBlob(trackId);
+    } catch {
+      return null;
+    }
   }
 
   async getPlaylists() {
@@ -109,12 +132,19 @@ export class StorageService {
   }
 
   // Сохраняет трек в плейлист И кэширует сам аудиофайл на диск ПК (IndexedDB)
-  async addTrackToPlaylist(playlistId, track, onProgress = null) {
+  async addTrackToPlaylist(playlistId, track, onProgress = null, cache = true) {
     const playlists = await this.getPlaylists();
     const target = playlists.find((p) => p.id === playlistId);
     if (!target || !target.addTrack(track)) {
       return false;
     }
+
+    // Сначала фиксируем трек в плейлисте: если popup закроется во время
+    // скачивания, трек не потеряется (файл просто не будет закэширован).
+    await this.savePlaylists(playlists);
+
+    // Быстрое добавление (пачкой) — без скачивания файла и без кэша.
+    if (!cache) return true;
 
     try {
       let audioBlob = null;

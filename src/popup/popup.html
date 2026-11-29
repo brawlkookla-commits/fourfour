@@ -1,64 +1,183 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <title>FourFour Player</title>
-  <link rel="stylesheet" href="./popup.css" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FourFour — музыка со страниц</title>
+  <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
-  <div class="app-container">
-    <header class="header">
+  <div class="app" id="app">
+    <!-- ─── Шапка ─────────────────────────────────────────────── -->
+    <header class="topbar">
       <div class="brand">
-        <span class="brand-logo">44</span>
-        <h1>FourFour</h1>
+        <div class="logo">44</div>
+        <div class="brand-txt">
+          <span class="brand-name">FourFour</span>
+          <span class="brand-sub" id="brand-sub">библиотека звука</span>
+        </div>
       </div>
-      <div class="header-controls">
-        <span class="vol-icon">🔊</span>
-        <input id="bg-volume" type="range" min="0" max="100" value="50" title="Громкость" />
-        <button id="clear-btn" class="btn-clear" title="Очистить перехваченные">Очистить</button>
+      <div class="top-actions">
+        <button class="icon-btn" id="btn-import" title="Импорт из JSON / M3U" aria-label="Импорт">
+          <span data-icon="upload"></span>
+        </button>
+        <button class="icon-btn" id="btn-export" title="Экспорт M3U / JSON" aria-label="Экспорт">
+          <span data-icon="download"></span>
+        </button>
+        <button class="icon-btn" id="btn-theme" title="Тема: тёмная / светлая / системная (T)" aria-label="Тема">
+          <span data-icon="moon"></span>
+        </button>
+        <button class="icon-btn" id="btn-stats" title="Статистика библиотеки" aria-label="Статистика">
+          <span data-icon="chart"></span>
+        </button>
       </div>
     </header>
 
-    <section class="player-screen">
-      <canvas id="visualizer" class="visualizer" width="330" height="30"></canvas>
-      <div id="now-playing" class="now-playing">Выберите трек из списка ниже</div>
-
-      <div class="progress-wrap">
-        <span id="time-current" class="time-text">0:00</span>
-        <input id="seek-bar" type="range" min="0" max="100" value="0" step="0.1" />
-        <span id="time-total" class="time-text">0:00</span>
+    <!-- ─── Плеер ─────────────────────────────────────────────── -->
+    <section class="player" id="player">
+      <div class="player-glow"></div>
+      <div class="player-top">
+        <div class="art-wrap" id="art-wrap">
+          <div class="art" id="np-art"><span>♪</span></div>
+          <div class="art-ring"></div>
+        </div>
+        <div class="np">
+          <div class="np-kicker"><span class="dot" id="np-dot"></span><span id="np-kicker">готов к работе</span></div>
+          <div class="np-title" id="np-title">Ничего не играет</div>
+          <div class="np-sub" id="np-sub">Включите музыку на любой странице</div>
+        </div>
+        <button class="icon-btn like" id="btn-like" title="В Избранное (L)" aria-label="В Избранное">
+          <span data-icon="heart"></span>
+        </button>
       </div>
-    </section>
 
-    <section class="wheel-section">
-      <div class="click-wheel">
-        <button id="btn-wheel-play" class="wheel-btn wheel-top" title="Играть">▶</button>
-        <button id="btn-wheel-pause" class="wheel-btn wheel-bottom" title="Пауза">⏸</button>
-        <button id="btn-wheel-prev" class="wheel-btn wheel-left" title="Предыдущий трек">⏮</button>
-        <button id="btn-wheel-next" class="wheel-btn wheel-right" title="Следующий трек">⏭</button>
+      <canvas id="visualizer" class="viz"></canvas>
 
-        <div id="vinyl-disc" class="vinyl-disc">
-          <button id="btn-fav-center" class="vinyl-heart-btn" title="Добавить в Избранное">♥</button>
+      <div class="seek-row">
+        <span class="time" id="t-cur">0:00</span>
+        <div class="seek" id="seek-wrap">
+          <div class="seek-track">
+            <div class="seek-buf" id="seek-buf"></div>
+            <div class="seek-fill" id="seek-fill"></div>
+            <div class="seek-dot" id="seek-dot"></div>
+          </div>
+          <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Позиция трека" />
+        </div>
+        <span class="time" id="t-dur">0:00</span>
+      </div>
+
+      <div class="ctrls">
+        <button class="ctl" id="btn-shuffle" title="Перемешать" aria-label="Перемешать"><span data-icon="shuffle"></span></button>
+        <button class="ctl" id="btn-prev" title="Предыдущий" aria-label="Предыдущий"><span data-icon="prev"></span></button>
+        <button class="ctl ctl-play" id="btn-play" title="Играть / пауза (Space)" aria-label="Играть">
+          <span data-icon="play"></span>
+        </button>
+        <button class="ctl" id="btn-next" title="Следующий" aria-label="Следующий"><span data-icon="next"></span></button>
+        <button class="ctl" id="btn-repeat" title="Повтор" aria-label="Повтор"><span data-icon="repeat"></span></button>
+        <div class="ctrls-gap"></div>
+        <button class="pill" id="btn-speed" title="Скорость воспроизведения">1×</button>
+        <button class="ctl sm" id="btn-sleep" title="Таймер сна" aria-label="Таймер сна"><span data-icon="sleep"></span></button>
+        <div class="vol-wrap">
+          <button class="ctl sm" id="btn-vol" title="Громкость" aria-label="Громкость"><span data-icon="volume"></span></button>
+          <div class="vol-pop" id="vol-pop">
+            <span class="vol-ico" data-icon="volume"></span>
+            <input type="range" id="volume" min="0" max="100" value="70" aria-label="Громкость" />
+            <span class="vol-val" id="vol-val">70</span>
+          </div>
         </div>
       </div>
     </section>
 
-    <nav class="tabs">
-      <button id="tab-captured" class="tab-btn active">Перехваченные</button>
-      <button id="tab-playlists" class="tab-btn">Плейлисты</button>
+    <!-- ─── Вкладки ───────────────────────────────────────────── -->
+    <nav class="tabs" role="tablist">
+      <button class="tab active" id="tab-captured" role="tab" aria-selected="true">
+        Перехвачено <span class="tab-count" id="cap-count">0</span>
+      </button>
+      <button class="tab" id="tab-playlists" role="tab" aria-selected="false">
+        Плейлисты <span class="tab-count" id="pl-count">0</span>
+      </button>
+      <div class="tabs-gap"></div>
+      <button class="icon-btn" id="btn-select" title="Выбрать несколько" aria-label="Выбрать несколько">
+        <span data-icon="select"></span>
+      </button>
     </nav>
 
-    <div id="playlist-controls" class="playlist-controls hidden">
-      <select id="playlist-select"></select>
-      <button id="new-playlist-btn" class="btn-small" title="Создать плейлист">+ Новый</button>
-      <button id="delete-playlist-btn" class="btn-small btn-danger" title="Удалить плейлист">🗑</button>
+    <!-- ─── Поиск и сортировка ────────────────────────────────── -->
+    <div class="toolbar">
+      <label class="search">
+        <span data-icon="search"></span>
+        <input id="search" type="search" placeholder="Поиск: название, сайт, ссылка" autocomplete="off" />
+        <kbd>/</kbd>
+      </label>
+      <div class="sort-wrap">
+        <select id="sort" aria-label="Сортировка">
+          <option value="recent">Сначала новые</option>
+          <option value="title">По названию</option>
+          <option value="duration">По длительности</option>
+        </select>
+        <span class="sort-ico" data-icon="chevronDown"></span>
+      </div>
     </div>
 
-    <main id="track-list" class="track-list">
-      <p class="empty-state">Включите музыку на любом сайте...</p>
+    <div class="chips" id="chips">
+      <button class="chip active" data-filter="all">Все <b id="c-all">0</b></button>
+      <button class="chip" data-filter="stream">Потоки <b id="c-stream">0</b></button>
+      <button class="chip" data-filter="direct">Файлы <b id="c-direct">0</b></button>
+    </div>
+
+    <!-- ─── Плейлисты ─────────────────────────────────────────── -->
+    <div class="pl-bar" id="pl-bar" hidden>
+      <div class="pl-scroll" id="pl-chips"></div>
+      <button class="pl-add" id="btn-new-pl" title="Новый плейлист" aria-label="Новый плейлист">
+        <span data-icon="plus"></span>
+      </button>
+    </div>
+
+    <div class="pl-head" id="pl-head" hidden>
+      <div class="pl-head-main">
+        <div class="pl-name" id="pl-name">Избранное</div>
+        <div class="pl-meta" id="pl-meta">0 треков</div>
+      </div>
+      <div class="pl-actions">
+        <button class="icon-btn" id="btn-rename-pl" title="Переименовать" aria-label="Переименовать"><span data-icon="pencil"></span></button>
+        <button class="icon-btn" id="btn-play-pl" title="Играть плейлист" aria-label="Играть плейлист"><span data-icon="play"></span></button>
+        <button class="icon-btn" id="btn-del-pl" title="Удалить плейлист" aria-label="Удалить плейлист"><span data-icon="trash"></span></button>
+      </div>
+    </div>
+
+    <!-- ─── Список ────────────────────────────────────────────── -->
+    <main class="list-wrap" id="list-wrap">
+      <div class="list" id="list"></div>
     </main>
+
+    <!-- ─── Панель выбора ─────────────────────────────────────── -->
+    <div class="selbar" id="selbar" hidden>
+      <span class="sel-count" id="sel-count">0</span>
+      <div class="sel-actions">
+        <button class="brand-btn" id="sel-download"><span data-icon="download"></span>Скачать</button>
+        <button class="brand-btn" id="sel-add"><span data-icon="folderPlus"></span>В плейлист</button>
+        <button class="brand-btn danger" id="sel-delete"><span data-icon="trash"></span>Удалить</button>
+        <button class="icon-btn" id="sel-cancel" aria-label="Отменить выбор"><span data-icon="close"></span></button>
+      </div>
+    </div>
+
+    <!-- ─── Прогресс загрузок ─────────────────────────────────── -->
+    <div class="dock" id="dock" hidden>
+      <div class="dock-row">
+        <span class="spin"></span>
+        <span class="dock-text" id="dock-text">Скачиваю…</span>
+        <span class="dock-pct" id="dock-pct">0%</span>
+        <button class="icon-btn xs" id="dock-cancel" aria-label="Отменить"><span data-icon="close"></span></button>
+      </div>
+      <div class="dock-bar"><i id="dock-fill"></i></div>
+    </div>
+
+    <div class="toasts" id="toasts"></div>
+    <div class="modals" id="modals"></div>
+    <div class="menu-host" id="menu-host"></div>
+    <input type="file" id="file-input" accept=".json,.m3u,.m3u8,application/json,audio/x-mpegurl" hidden />
   </div>
 
-  <script type="module" src="./popup.js"></script>
+  <script type="module" src="popup.js"></script>
 </body>
 </html>

@@ -1,0 +1,23 @@
+import puppeteer from 'puppeteer-core';
+const browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9222', defaultViewport: null });
+const extId = 'kihbcdafibafoejjnbdicjnjgilehmej';
+const page = await browser.newPage();
+await page.setViewport({ width: 380, height: 720, deviceScaleFactor: 2 });
+await page.goto(`chrome-extension://${extId}/src/popup/popup.html`, { waitUntil: 'load' });
+await page.evaluate(async () => {
+  const st = await chrome.storage.local.get(null);
+  const fix = (t) => { if (!t.title.includes('—')) t.title = 'Ночной Город — ' + t.title; };
+  (st.captured_tracks || []).forEach(fix);
+  (st.user_playlists || []).forEach((p) => (p.tracks || []).forEach(fix));
+  await chrome.storage.local.set(st);
+});
+await page.reload({ waitUntil: 'load' });
+await new Promise((r) => setTimeout(r, 800));
+const btns = await page.$$('[data-action="play"]');
+if (btns[1]) await btns[1].click();
+await new Promise((r) => setTimeout(r, 2000));
+await page.screenshot({ path: '/root/.hermes/cache/scratch/pop_main.png' });
+await page.click('#tab-playlists');
+await new Promise((r) => setTimeout(r, 800));
+await page.screenshot({ path: '/root/.hermes/cache/scratch/pop_list.png' });
+console.log('ok:', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.track-title')].map(e => e.textContent))));

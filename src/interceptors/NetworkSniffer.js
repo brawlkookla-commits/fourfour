@@ -28,10 +28,12 @@ export class NetworkSniffer extends BaseInterceptor {
   start() {
     super.start();
 
-    chrome.runtime.onMessage.addListener(async (message, sender) => {
+    // Слушатель намеренно синхронный: async-функция возвращает Promise,
+    // из-за чего Chrome держит порт сообщения открытым и ругается в консоли.
+    chrome.runtime.onMessage.addListener((message, sender) => {
       if (message.type === 'PAGE_TITLE_UPDATED' && sender.tab) {
         this.tabTitles.set(sender.tab.id, message.title);
-        await this.storage.updateRecentTrackTitle(message.title);
+        this.storage.updateRecentTrackTitle(message.title).catch(() => {});
       }
     });
 

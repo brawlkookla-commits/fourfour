@@ -1,10 +1,15 @@
 import Hls from 'hls.js';
 import { OfflineAudioCache } from '../services/OfflineAudioCache.js';
 
+/**
+ * Фоновый аудиодвижок (offscreen document).
+ * Живёт независимо от popup: музыка продолжает играть при закрытом окне.
+ */
 class BackgroundAudioEngine {
   constructor() {
     this.audio = document.getElementById('bg-audio');
     this.audio.volume = 0.5;
+    this.audio.preservesPitch = true;
     this.audioCache = new OfflineAudioCache();
     this.hls = null;
     this.currentObjectUrl = null;
@@ -12,6 +17,12 @@ class BackgroundAudioEngine {
     this.queue = [];
     this.currentIndex = -1;
     this.isPlaying = false;
+    this.repeat = 'off';      // off | all | one
+    this.shuffle = false;
+    this.shuffleOrder = [];
+    this.speed = 1;
+    this.sleepTimer = null;
+    this.sleepUntil = 0;
   }
 
   init() {
@@ -24,7 +35,12 @@ class BackgroundAudioEngine {
           sendResponse({ ok: true });
           break;
         case 'PLAY':
-          if (this.audio.src) this.audio.play();
+          if (this.audio.src) this.audio.play().catch(() => {});
+          sendResponse({ ok: true });
+          break;
+        case 'TOGGLE':
+          if (this.audio.paused) this.audio.play().catch(() => {});
+          else this.audio.pause();
           sendResponse({ ok: true });
           break;
         case 'PAUSE':
@@ -32,15 +48,11 @@ class BackgroundAudioEngine {
           sendResponse({ ok: true });
           break;
         case 'NEXT_TRACK':
-          if (this.currentIndex >= 0 && this.currentIndex + 1 < this.queue.length) {
-            this.playFromQueue(this.queue, this.currentIndex + 1);
-          }
+          this.playNext(true);
           sendResponse({ ok: true });
           break;
         case 'PREV_TRACK':
-          if (this.currentIndex > 0) {
-            this.playFromQueue(this.queue, this.currentIndex - 1);
-          }
+          this.playPrev();
           sendResponse({ ok: true });
           break;
         case 'SEEK':
@@ -49,9 +61,34 @@ class BackgroundAudioEngine {
           }
           sendResponse({ ok: true });
           break;
+        case 'SEEK_TIME':
+          if (isFinite(msg.time)) this.audio.currentTime = Math.max(0, msg.time);
+          sendResponse({ ok: true });
+          break;
         case 'SET_VOLUME':
           this.audio.volume = Math.max(0, Math.min(1, msg.volume));
           this._broadcastState();
+          sendResponse({ ok: true });
+          break;
+        case 'SET_SPEED':
+          this.speed = Math.max(0.5, Math.min(2.5, Number(msg.speed) || 1));
+          this.audio.playbackRate = this.speed;
+          this._broadcastState();
+          sendResponse({ ok: true });
+          break;
+        case 'SET_REPEAT':
+          this.repeat = ['off', 'all', 'one'].includes(msg.repeat) ? msg.repeat : 'off';
+          this._broadcastState();
+          sendResponse({ ok: true });
+          break;
+        case 'SET_SHUFFLE':
+          this.shuffle = Boolean(msg.shuffle);
+          this._rebuildShuffleOrder();
+          this._broadcastState();
+          sendResponse({ ok: true });
+          break;
+        case 'SET_SLEEP':
+          this._setSleep(Number(msg.minutes) || 0);
           sendResponse({ ok: true });
           break;
         case 'GET_STATE':
@@ -72,14 +109,21 @@ class BackgroundAudioEngine {
 
     this.audio.addEventListener('ended', () => {
       this.isPlaying = false;
-      if (this.currentIndex >= 0 && this.currentIndex + 1 < this.queue.length) {
-        this.playFromQueue(this.queue, this.currentIndex + 1);
-      } else {
-        this._broadcastState();
+      if (this.repeat === 'one') {
+        this.audio.currentTime = 0;
+        this.audio.play().catch(() => {});
+        return;
       }
+      this.playNext(false);
+      this._broadcastState();
     });
 
     this.audio.addEventListener('timeupdate', () => this._broadcastState());
+    this.audio.addEventListener('loadedmetadata', () => this._broadcastState());
+    this.audio.addEventListener('error', () => {
+      this.isPlaying = false;
+      this._broadcastState();
+    });
   }
 
   getState() {
@@ -87,8 +131,13 @@ class BackgroundAudioEngine {
       isPlaying: this.isPlaying,
       currentTrack: this.currentTrack,
       currentTime: this.audio.currentTime || 0,
-      duration: this.audio.duration || 0,
-      volume: this.audio.volume
+      duration: isFinite(this.audio.duration) ? this.audio.duration : 0,
+      volume: this.audio.volume,
+      speed: this.speed,
+      repeat: this.repeat,
+      shuffle: this.shuffle,
+      queueLength: this.queue.length,
+      sleepUntil: this.sleepUntil
     };
   }
 
@@ -97,6 +146,67 @@ class BackgroundAudioEngine {
       type: 'PLAYER_STATE_UPDATED',
       state: this.getState()
     }).catch(() => {});
+  }
+
+  _rebuildShuffleOrder() {
+    const order = this.queue.map((_, i) => i).filter((i) => i !== this.currentIndex);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    this.shuffleOrder = order;
+  }
+
+  playNext(userInitiated) {
+    if (!this.queue.length) return;
+
+    if (this.shuffle) {
+      if (!this.shuffleOrder.length) this._rebuildShuffleOrder();
+      const next = this.shuffleOrder.shift();
+      if (next !== undefined) {
+        this.playFromQueue(this.queue, next);
+        return;
+      }
+    }
+
+    const last = this.currentIndex + 1 >= this.queue.length;
+    if (last && this.repeat !== 'all') {
+      if (this.repeat === 'one' && !userInitiated) {
+        this.audio.currentTime = 0;
+        this.audio.play().catch(() => {});
+      }
+      return;
+    }
+    this.playFromQueue(this.queue, last ? 0 : this.currentIndex + 1);
+  }
+
+  playPrev() {
+    if (!this.queue.length) return;
+    if (this.audio.currentTime > 3) {
+      this.audio.currentTime = 0;
+      return;
+    }
+    const prev = this.currentIndex - 1;
+    this.playFromQueue(this.queue, prev < 0 ? this.queue.length - 1 : prev);
+  }
+
+  _setSleep(minutes) {
+    if (this.sleepTimer) {
+      clearTimeout(this.sleepTimer);
+      this.sleepTimer = null;
+    }
+    if (!minutes || minutes <= 0) {
+      this.sleepUntil = 0;
+    } else {
+      this.sleepUntil = Date.now() + minutes * 60000;
+      this.sleepTimer = setTimeout(() => {
+        this.audio.pause();
+        this.sleepTimer = null;
+        this.sleepUntil = 0;
+        this._broadcastState();
+      }, minutes * 60000);
+    }
+    this._broadcastState();
   }
 
   _cleanup() {
@@ -116,30 +226,34 @@ class BackgroundAudioEngine {
     this.currentTrack = queue[index];
     this.isPlaying = true;
 
+    if (this.shuffle) this._rebuildShuffleOrder();
     this._cleanup();
     this._broadcastState();
 
     try {
-      // 1. Проверяем, сохранён ли физический аудиофайл на жёстком диске (IndexedDB)
+      // 1. Офлайн-копия на диске (IndexedDB) — играем без сети
       const offlineBlob = await this.audioCache.getAudioBlob(this.currentTrack.id).catch(() => null);
 
       if (offlineBlob) {
         this.currentObjectUrl = URL.createObjectURL(offlineBlob);
         this.audio.src = this.currentObjectUrl;
+        this.audio.playbackRate = this.speed;
         await this.audio.play();
         return;
       }
 
-      // 2. Если в офлайн-кэше нет — играем напрямую из сети
+      // 2. Иначе — прямой поток
       if (this.currentTrack.type === 'stream' && Hls.isSupported()) {
         this.hls = new Hls();
         this.hls.loadSource(this.currentTrack.url);
         this.hls.attachMedia(this.audio);
         this.hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          this.audio.play();
+          this.audio.playbackRate = this.speed;
+          this.audio.play().catch(() => {});
         });
       } else {
         this.audio.src = this.currentTrack.url;
+        this.audio.playbackRate = this.speed;
         await this.audio.play();
       }
     } catch (err) {

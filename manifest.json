@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "FourFour",
-  "version": "1.0.0",
-  "description": "ООП-плеер с перехватом потокового аудио, плейлистами и фоновым звуком",
+  "version": "1.4.0",
+  "description": "Плеер и библиотека: перехват аудио и HLS, плейлисты, офлайн, экспорт",
   "permissions": [
     "storage",
     "webRequest",
@@ -18,8 +18,12 @@
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["src/content/DomScanner.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "src/content/DomScanner.js"
+      ],
       "run_at": "document_idle"
     }
   ],

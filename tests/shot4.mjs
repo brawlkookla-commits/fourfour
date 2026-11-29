@@ -1,0 +1,16 @@
+import puppeteer from 'puppeteer-core';
+const OUT='/root/.hermes/cache/scratch';
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const b=await puppeteer.connect({browserURL:'http://127.0.0.1:9222',defaultViewport:null});
+const t=await b.targets(); const sw=t.find(x=>x.type()==='service_worker'&&x.url().startsWith('chrome-extension://'));
+const id=sw?new URL(sw.url()).host:'kihbcdafibafoejjnbdicjnjgilehmej';
+const p=await b.newPage(); await p.setViewport({width:420,height:600,deviceScaleFactor:2});
+const logs=[]; p.on('pageerror',e=>logs.push('ERR '+e.message)); p.on('console',m=>{if(m.type()==='error')logs.push('C '+m.text())});
+await p.goto(`chrome-extension://${id}/src/popup/popup.html`,{waitUntil:'domcontentloaded'});
+await p.evaluate(()=>chrome.storage.local.set({ff_theme:'dark'})); await p.reload({waitUntil:'domcontentloaded'}); await sleep(1400);
+await p.screenshot({path:`${OUT}/v2_idle_dark.png`});
+await p.click('.track'); await sleep(1300); await p.screenshot({path:`${OUT}/v2_play_dark.png`});
+await p.click('#btn-theme'); await sleep(700); await p.screenshot({path:`${OUT}/v2_play_light.png`});
+console.log(await p.evaluate(()=>({theme:document.documentElement.dataset.theme, np:document.querySelector('#np-title').textContent, playing:document.querySelector('#player').classList.contains('playing')})));
+console.log(logs.join('\n')||'no errors');
+await p.close(); b.disconnect();

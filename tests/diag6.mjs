@@ -1,0 +1,18 @@
+import puppeteer from 'puppeteer-core';
+const browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9222', defaultViewport: null });
+const extId = 'kihbcdafibafoejjnbdicjnjgilehmej';
+const page = await browser.newPage();
+await page.setViewport({ width: 380, height: 700, deviceScaleFactor: 2 });
+await page.goto(`chrome-extension://${extId}/src/popup/popup.html`, { waitUntil: 'load' });
+await page.evaluate(() => new Promise((r) => chrome.runtime.sendMessage({ type: 'WAKE' }, () => r())));
+const site = await browser.newPage();
+await site.goto('http://127.0.0.1:8099/index.html?n=' + Date.now(), { waitUntil: 'load' });
+await new Promise((r) => setTimeout(r, 3000));
+console.log('storage:', JSON.stringify(await page.evaluate(() => chrome.storage.local.get(null))));
+await page.reload({ waitUntil: 'load' });
+await new Promise((r) => setTimeout(r, 1200));
+console.log('items:', await page.evaluate(() => [...document.querySelectorAll('.track-item')].map(e => e.innerText.replace(/\n/g,' | '))));
+await page.screenshot({ path: '/root/.hermes/cache/scratch/popup_captured.png' });
+await page.click('#tab-playlists');
+await new Promise((r) => setTimeout(r, 600));
+await page.screenshot({ path: '/root/.hermes/cache/scratch/popup_playlists.png' });
