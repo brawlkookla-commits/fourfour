@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>FourFour Player</title>
+  <link rel="stylesheet" href="./popup.css" />
+</head>
+<body>
+  <div class="app-container">
+    <header class="header">
+      <div class="brand">
+        <span class="brand-logo">44</span>
+        <h1>FourFour</h1>
+      </div>
+      <div class="header-controls">
+        <span class="vol-icon">🔊</span>
+        <input id="bg-volume" type="range" min="0" max="100" value="50" title="Громкость" />
+        <button id="clear-btn" class="btn-clear" title="Очистить перехваченные">Очистить</button>
+      </div>
+    </header>
+
+    <section class="player-screen">
+      <canvas id="visualizer" class="visualizer" width="330" height="30"></canvas>
+      <div id="now-playing" class="now-playing">Выберите трек из списка ниже</div>
+
+      <div class="progress-wrap">
+        <span id="time-current" class="time-text">0:00</span>
+        <input id="seek-bar" type="range" min="0" max="100" value="0" step="0.1" />
+        <span id="time-total" class="time-text">0:00</span>
+      </div>
+    </section>
+
+    <section class="wheel-section">
+      <div class="click-wheel">
+        <button id="btn-wheel-play" class="wheel-btn wheel-top" title="Играть">▶</button>
+        <button id="btn-wheel-pause" class="wheel-btn wheel-bottom" title="Пауза">⏸</button>
+        <button id="btn-wheel-prev" class="wheel-btn wheel-left" title="Предыдущий трек">⏮</button>
+        <button id="btn-wheel-next" class="wheel-btn wheel-right" title="Следующий трек">⏭</button>
+
+        <div id="vinyl-disc" class="vinyl-disc">
+          <button id="btn-fav-center" class="vinyl-heart-btn" title="Добавить в Избранное">♥</button>
+        </div>
+      </div>
+    </section>
+
+    <nav class="tabs">
+      <button id="tab-captured" class="tab-btn active">Перехваченные</button>
+      <button id="tab-playlists" class="tab-btn">Плейлисты</button>
+    </nav>
+
+    <div id="playlist-controls" class="playlist-controls hidden">
+      <select id="playlist-select"></select>
+      <button id="new-playlist-btn" class="btn-small" title="Создать плейлист">+ Новый</button>
+      <button id="delete-playlist-btn" class="btn-small btn-danger" title="Удалить плейлист">🗑</button>
+    </div>
+
+    <main id="track-list" class="track-list">
+      <p class="empty-state">Включите музыку на любом сайте...</p>
+    </main>
+  </div>
+
+  <script type="module" src="./popup.js"></script>
+</body>
+</html>

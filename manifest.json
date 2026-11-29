@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "FourFour",
+  "version": "1.0.0",
+  "description": "ООП-плеер с перехватом потокового аудио, плейлистами и фоновым звуком",
+  "permissions": [
+    "storage",
+    "webRequest",
+    "tabs",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "src/background/background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["src/content/DomScanner.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_title": "FourFour — открыть плеер"
+  }
+}
